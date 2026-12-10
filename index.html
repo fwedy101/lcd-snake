@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>[hidden]{display:none!important}body{margin:0}</style>
 <title>LCD Snake</title>
-<meta name="claude:search" content="A playable Snake game styled like an old monochrome phone LCD screen, with a drawn snake that has eyes and a flicking tongue and a little mouse to catch. Steer the snake with arrow keys, WASD, swipes or an on-screen pad, eat mice to grow and speed up, and avoid walls and your own tail. Olive-green pixel look with a light and a dark theme, score and best score, pause, and a solid or wrap-around walls option.">
+<meta name="claude:search" content="A playable Snake game styled like an old monochrome phone LCD screen, with a drawn snake that has eyes and a flicking tongue and a little mouse to catch. Steer the snake with arrow keys, WASD, swipes or an on-screen pad, eat mice to grow and speed up, and avoid walls and your own tail. Olive-green pixel look with a light and a dark theme, score and best score, pause, a solid or wrap-around walls option, and retro beep sound effects that can be muted.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Silkscreen:wght@400;700&display=swap">
 <style>
@@ -195,6 +195,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   <div class="controls">
     <button class="quiet" id="pauseBtn" type="button">Pause</button>
     <button class="quiet" id="wallBtn" type="button">Walls: solid</button>
+    <button class="quiet" id="soundBtn" type="button">Sound: on</button>
   </div>
 
   <div class="pad" aria-label="Direction pad">
@@ -222,11 +223,61 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   var ovBtn = document.getElementById('ovBtn');
   var pauseBtn = document.getElementById('pauseBtn');
   var wallBtn = document.getElementById('wallBtn');
+  var soundBtn = document.getElementById('soundBtn');
 
   var snake, dir, queue, food, score, best = 0, wrap = false, state = 'ready', timer = null, won = false, ticks = 0;
 
   try { best = parseInt(localStorage.getItem('lcd-snake-best') || '0', 10) || 0; } catch (e) {}
   bestEl.textContent = best;
+
+  var audio = null, soundOn = true;
+  try { soundOn = localStorage.getItem('lcd-snake-sound') !== 'off'; } catch (e) {}
+
+  function audioCtx() {
+    if (!soundOn) return null;
+    if (!audio) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { audio = new AC(); } catch (e) { return null; }
+    }
+    if (audio.state === 'suspended') { try { audio.resume(); } catch (e) {} }
+    return audio;
+  }
+
+  function beep(freq, start, dur, type, vol, endFreq) {
+    var a = audioCtx();
+    if (!a) return;
+    var t = a.currentTime + start;
+    var o = a.createOscillator(), g = a.createGain();
+    o.type = type || 'square';
+    o.frequency.setValueAtTime(freq, t);
+    if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol || 0.06, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(a.destination);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  var sfx = {
+    eat: function () {
+      var f = 520 + Math.min(score, 30) * 14;
+      beep(f, 0, 0.07, 'square', 0.06);
+      beep(f * 1.5, 0.07, 0.09, 'square', 0.06);
+    },
+    turn: function () { beep(180, 0, 0.03, 'square', 0.025); },
+    start: function () { beep(440, 0, 0.06, 'square', 0.05); beep(660, 0.07, 0.08, 'square', 0.05); },
+    over: function () {
+      beep(330, 0, 0.18, 'square', 0.07, 220);
+      beep(220, 0.18, 0.18, 'square', 0.07, 140);
+      beep(140, 0.36, 0.35, 'sawtooth', 0.07, 70);
+    },
+    win: function () {
+      [523, 659, 784, 1047].forEach(function (f, i) { beep(f, i * 0.12, 0.14, 'square', 0.06); });
+    }
+  };
 
   function reset() {
     snake = [{ x: 9, y: 10 }, { x: 8, y: 10 }, { x: 7, y: 10 }];
@@ -277,6 +328,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
       scoreEl.textContent = score;
       placeFood();
       if (!food) { won = true; return end(); }
+      sfx.eat();
     }
     draw();
     schedule();
@@ -285,6 +337,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   function end() {
     state = 'over';
     clearTimeout(timer);
+    if (won) sfx.win(); else sfx.over();
     if (score > best) {
       best = score;
       bestEl.textContent = best;
@@ -297,6 +350,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   function start() {
     if (state === 'over') reset();
     state = 'running';
+    sfx.start();
     ui();
     draw();
     schedule();
@@ -318,7 +372,10 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
     if (state === 'over') return;
     var last = queue.length ? queue[queue.length - 1] : dir;
     if (dx === -last.x && dy === -last.y) return;
-    if (!(dx === last.x && dy === last.y) && queue.length < 3) queue.push({ x: dx, y: dy });
+    if (!(dx === last.x && dy === last.y) && queue.length < 3) {
+      queue.push({ x: dx, y: dy });
+      if (state === 'running') sfx.turn();
+    }
     if (state !== 'running') start();
   }
 
@@ -328,6 +385,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
     pauseBtn.textContent = state === 'paused' ? 'Resume' : 'Pause';
     wallBtn.disabled = state === 'running' || state === 'paused';
     wallBtn.textContent = 'Walls: ' + (wrap ? 'wrap' : 'solid');
+    soundBtn.textContent = 'Sound: ' + (soundOn ? 'on' : 'off');
     if (state === 'ready') {
       ovTitle.textContent = 'Ready';
       ovText.textContent = wrap ? 'Walls wrap around. Only your tail can stop you.' : 'Hit a wall or your tail and it is over.';
@@ -498,6 +556,12 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   wallBtn.addEventListener('click', function () {
     wrap = !wrap;
     ui();
+  });
+  soundBtn.addEventListener('click', function () {
+    soundOn = !soundOn;
+    try { localStorage.setItem('lcd-snake-sound', soundOn ? 'on' : 'off'); } catch (e) {}
+    ui();
+    if (soundOn) sfx.start();
   });
   document.addEventListener('visibilitychange', function () { if (document.hidden) pause(); });
 
