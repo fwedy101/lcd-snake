@@ -236,7 +236,10 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   try { soundOn = localStorage.getItem('lcd-snake-sound') !== 'off'; } catch (e) {}
 
   function audioCtx() {
-    if (!soundOn) return null;
+    return soundOn ? getCtx() : null;
+  }
+
+  function getCtx() {
     if (!audio) {
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
@@ -282,19 +285,43 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   };
 
   // Background music: one looping track that starts with the first game and is never restarted on death.
-  var musicOn = true, musicWanted = false;
+  var musicOn = true, musicWanted = false, musicBuf = null, musicLoading = false, musicSrc = null, musicGain = null, musicEl = null;
   try { musicOn = localStorage.getItem('lcd-snake-music') !== 'off'; } catch (e) {}
-  var music = new Audio('music.mp3');
-  music.loop = true;
-  music.volume = 0.35;
-  music.preload = 'auto';
+  function musicLevel() { return musicOn ? 0.35 : 0; }
+
+  function playBuffer(a) {
+    if (musicSrc || !musicBuf) return;
+    musicGain = a.createGain();
+    musicGain.gain.value = musicLevel();
+    musicSrc = a.createBufferSource();
+    musicSrc.buffer = musicBuf;
+    musicSrc.loop = true;
+    musicSrc.connect(musicGain);
+    musicGain.connect(a.destination);
+    musicSrc.start(0);
+  }
+
+  function playFallback() {
+    if (!musicEl) { musicEl = new Audio('music.mp3'); musicEl.loop = true; }
+    musicEl.volume = 0.35;
+    if (musicOn && musicEl.paused) {
+      var p = musicEl.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+  }
 
   function startMusic() {
     musicWanted = true;
-    if (musicOn && music.paused) {
-      var p = music.play();
-      if (p && p.catch) p.catch(function () {});
-    }
+    var a = getCtx();
+    if (!a) { playFallback(); return; }
+    if (musicBuf) { playBuffer(a); return; }
+    if (musicLoading) return;
+    musicLoading = true;
+    fetch('music.mp3')
+      .then(function (r) { if (!r.ok) throw new Error('music fetch failed'); return r.arrayBuffer(); })
+      .then(function (data) { return new Promise(function (res, rej) { a.decodeAudioData(data, res, rej); }); })
+      .then(function (buf) { musicBuf = buf; musicLoading = false; if (musicWanted) playBuffer(a); })
+      .catch(function () { musicLoading = false; playFallback(); });
   }
 
   function reset() {
@@ -586,15 +613,19 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   musicBtn.addEventListener('click', function () {
     musicOn = !musicOn;
     try { localStorage.setItem('lcd-snake-music', musicOn ? 'on' : 'off'); } catch (e) {}
-    if (musicOn) { if (musicWanted) startMusic(); } else music.pause();
+    if (musicGain) musicGain.gain.value = musicLevel();
+    if (musicEl) { if (musicOn && musicWanted) playFallback(); else musicEl.pause(); }
+    if (musicOn && musicWanted && !musicSrc && !musicEl) startMusic();
     ui();
   });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
       pause();
-      music.pause();
-    } else if (musicWanted && musicOn) {
-      startMusic();
+      if (audio && audio.state === 'running') audio.suspend();
+      if (musicEl) musicEl.pause();
+    } else {
+      if (audio && audio.state === 'suspended') audio.resume();
+      if (musicEl && musicWanted && musicOn) playFallback();
     }
   });
 
