@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>[hidden]{display:none!important}body{margin:0}</style>
 <title>LCD Snake</title>
-<meta name="claude:search" content="A playable Snake game styled like an old monochrome phone LCD screen, with a drawn snake that has eyes and a flicking tongue and a little mouse to catch. Steer the snake with arrow keys, WASD, swipes or an on-screen pad, eat mice to grow and speed up, and avoid walls and your own tail. Olive-green pixel look with a light and a dark theme, score and best score, pause, a solid or wrap-around walls option, and retro beep sound effects that can be muted.">
+<meta name="claude:search" content="A playable Snake game styled like an old monochrome phone LCD screen, with a drawn snake that has eyes and a flicking tongue and a little mouse to catch. Steer the snake with arrow keys, WASD, swipes or an on-screen pad, eat mice to grow and speed up, and avoid walls and your own tail. Olive-green pixel look with a light and a dark theme, score and best score, pause, a solid or wrap-around walls option, and retro beep sound effects and looping background music that can each be muted.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Silkscreen:wght@400;700&display=swap">
 <style>
@@ -196,6 +196,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
     <button class="quiet" id="pauseBtn" type="button">Pause</button>
     <button class="quiet" id="wallBtn" type="button">Walls: solid</button>
     <button class="quiet" id="soundBtn" type="button">Sound: on</button>
+    <button class="quiet" id="musicBtn" type="button">Music: on</button>
   </div>
 
   <div class="pad" aria-label="Direction pad">
@@ -224,6 +225,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   var pauseBtn = document.getElementById('pauseBtn');
   var wallBtn = document.getElementById('wallBtn');
   var soundBtn = document.getElementById('soundBtn');
+  var musicBtn = document.getElementById('musicBtn');
 
   var snake, dir, queue, food, score, best = 0, wrap = false, state = 'ready', timer = null, won = false, ticks = 0;
 
@@ -278,6 +280,22 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
       [523, 659, 784, 1047].forEach(function (f, i) { beep(f, i * 0.12, 0.14, 'square', 0.06); });
     }
   };
+
+  // Background music: one looping track that starts with the first game and is never restarted on death.
+  var musicOn = true, musicWanted = false;
+  try { musicOn = localStorage.getItem('lcd-snake-music') !== 'off'; } catch (e) {}
+  var music = new Audio('music.mp3');
+  music.loop = true;
+  music.volume = 0.35;
+  music.preload = 'auto';
+
+  function startMusic() {
+    musicWanted = true;
+    if (musicOn && music.paused) {
+      var p = music.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+  }
 
   function reset() {
     snake = [{ x: 9, y: 10 }, { x: 8, y: 10 }, { x: 7, y: 10 }];
@@ -351,6 +369,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
     if (state === 'over') reset();
     state = 'running';
     sfx.start();
+    startMusic();
     ui();
     draw();
     schedule();
@@ -386,6 +405,7 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
     wallBtn.disabled = state === 'running' || state === 'paused';
     wallBtn.textContent = 'Walls: ' + (wrap ? 'wrap' : 'solid');
     soundBtn.textContent = 'Sound: ' + (soundOn ? 'on' : 'off');
+    musicBtn.textContent = 'Music: ' + (musicOn ? 'on' : 'off');
     if (state === 'ready') {
       ovTitle.textContent = 'Ready';
       ovText.textContent = wrap ? 'Walls wrap around. Only your tail can stop you.' : 'Hit a wall or your tail and it is over.';
@@ -563,7 +583,20 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
     ui();
     if (soundOn) sfx.start();
   });
-  document.addEventListener('visibilitychange', function () { if (document.hidden) pause(); });
+  musicBtn.addEventListener('click', function () {
+    musicOn = !musicOn;
+    try { localStorage.setItem('lcd-snake-music', musicOn ? 'on' : 'off'); } catch (e) {}
+    if (musicOn) { if (musicWanted) startMusic(); } else music.pause();
+    ui();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      pause();
+      music.pause();
+    } else if (musicWanted && musicOn) {
+      startMusic();
+    }
+  });
 
   if (window.matchMedia) {
     var mq = window.matchMedia('(prefers-color-scheme: dark)');
